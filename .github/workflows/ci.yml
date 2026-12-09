@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Terminal list in sync
+        run: python3 tools/gen_terminals.py --check
+      - name: Fetch AgIsoStack++
+        run: tools/fetch_agisostack.sh
+      - name: Build
+        run: |
+          cmake -S . -B build
+          cmake --build build -j
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

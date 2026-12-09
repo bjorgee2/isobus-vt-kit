@@ -1,0 +1,38 @@
+{
+  "_comment": "Terminals tested with isobus-vt-kit. Single source of truth: run tools/gen_terminals.py after editing (CI checks the generated files are in sync). fonts: list of sizes the VT reports, or null if not recorded.",
+  "terminals": [
+    {
+      "id": "agleader-integra",
+      "name": "Ag Leader Integra",
+      "vt_version": 3,
+      "data_mask": 600,
+      "soft_key": [72, 72],
+      "soft_keys_virtual": 64,
+      "soft_keys_physical": 10,
+      "fonts": null,
+      "status": "verified",
+      "setup": "Connect to the display's ISOBUS (CAN B). Setup > Display > ISOBUS Settings > Enable Virtual Terminal.",
+      "notes": [
+        "Rejects a pool that uses VT version 4 vertical justification bits (reserved in version 3).",
+        "Stores pools by version label and loads them from memory on later connections.",
+        "Requests the address claim directly (destination-specific) about once a minute."
+      ]
+    },
+    {
+      "id": "agleader-incommand-go",
+      "name": "Ag Leader InCommand Go",
+      "vt_version": 3,
+      "data_mask": 480,
+      "soft_key": [82, 82],
+      "soft_keys_virtual": 64,
+      "soft_keys_physical": 12,
+      "fonts": ["6x8", "8x8", "8x12", "12x16", "16x16", "16x24", "24x32", "32x32", "32x48", "48x64", "64x64", "64x96", "96x128", "128x128", "128x192"],
+      "status": "verified",
+      "setup": "Universal Terminal (UT) must be enabled in the display setup.",
+      "notes": [
+        "Soft keys are 82 px: a 72 px design scaled by AgIsoStack++ loses its 12x16 key font (scale 1.14 maps 12x16 to 8x12). Lay the pool out for the terminal instead.",
+        "Requests Product Identification (PGN 64653)."
+      ]
+    }
+  ]
+}
