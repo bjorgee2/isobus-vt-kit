@@ -42,13 +42,30 @@ Coordinates and font sizes are given in design pixels. The writer scales them to
 
 ### On an ESP32 (ESP-IDF)
 
-Add the repository as a component. The component name is the folder name, so check it out as `isobus-vt-kit`. In your project `CMakeLists.txt`, before `project()`:
+Add a dependency to your project's `main/idf_component.yml` and `REQUIRES isobus-vt-kit` in `main/CMakeLists.txt`:
 
-```cmake
-set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../third_party/isobus-vt-kit")
+```yaml
+dependencies:
+  idf: ">=5.0"
+  isobus-vt-kit:
+    git: https://github.com/bjorgee2/isobus-vt-kit.git
+    version: v0.2.0
 ```
 
-The component needs an `agisostack` component that builds AgIsoStack++ (see LiquidBlockage's `firmware/components/agisostack`). Then:
+`idf.py build` downloads the release and records the exact commit in `dependencies.lock`. Commit that file. To upgrade, change `version` and rebuild.
+
+The component also builds AgIsoStack++ at the revision this library is tested with (`cmake/agisostack.cmake`) and exports its headers. You don't need a separate component for it:
+
+- **AgIsoStack++ source:** downloaded at configure time. Set the environment variable `AGISOSTACK_DIR` to use your own checkout instead.
+- **Projects that already build AgIsoStack++** as a component named `agisostack` can set `VTKIT_EXTERNAL_AGISOSTACK=1` to use theirs.
+
+**Working on the library and a project together:** replace `git`/`version` with `path: ../../isobus-vt-kit` (your local checkout, relative to `main/`) and don't commit that change. Tag a new release when the library change is done.
+
+[`examples/hello_vt`](examples/hello_vt) is a complete, minimal project: one screen, one soft key. Copy it to start a new one. Set the CAN pins and your NAME.
+
+The component manager that comes with ESP-IDF 5.4 works. If the build fails with `--interface_version: invalid choice`, the Python environment has a newer, incompatible `idf-component-manager`. Fix it with `pip install "idf-component-manager~=2.0"` in the ESP-IDF environment.
+
+Using it:
 
 ```cpp
 vtkit::esp::install_log_sink();
@@ -70,20 +87,25 @@ With more than one VT, `vt.next_vt()` (e.g. from a "NEXT VT" soft key) moves the
 ### On a PC
 
 ```sh
-tools/fetch_agisostack.sh          # or -DAGISOSTACK_DIR=/path/to/checkout
-cmake -S . -B build && cmake --build build -j
+cmake -S . -B build && cmake --build build -j   # downloads AgIsoStack++ (or -DAGISOSTACK_DIR=...)
 ctest --test-dir build --output-on-failure
 build/vtkit_iop_preview pool.iop out/   # validate a pool and render its masks
 ```
 
-Without AgIsoStack++, only `vtkit::core` and its tests are built.
+With `-DVTKIT_HOST_TOOLS=OFF`, only `vtkit::core` and its tests are built (no AgIsoStack++).
 
-In your own CMake project:
+In your own CMake project (host tests, tools):
 
 ```cmake
-add_subdirectory(third_party/isobus-vt-kit vtkit)
+include(FetchContent)
+FetchContent_Declare(isobus_vt_kit
+  GIT_REPOSITORY https://github.com/bjorgee2/isobus-vt-kit.git
+  GIT_TAG v0.2.0)
+FetchContent_MakeAvailable(isobus_vt_kit)
 target_link_libraries(my_tests PRIVATE vtkit::host)   # or vtkit::core
 ```
+
+To build against a local checkout instead: `-DFETCHCONTENT_SOURCE_DIR_ISOBUS_VT_KIT=/path/to/isobus-vt-kit`. If your project already adds AgIsoStack++ (`isobus::Isobus`), vtkit uses it.
 
 ```cpp
 std::size_t n = 0;

@@ -1,0 +1,12 @@
+version: "0.2.0"
+description: "ISOBUS Virtual Terminal toolkit: VT object pool writer, terminal knowledge base and ESP32 VT session, on AgIsoStack++ (built in)"
+url: "https://github.com/bjorgee2/isobus-vt-kit"
+repository: "https://github.com/bjorgee2/isobus-vt-kit.git"
+dependencies:
+  idf: ">=5.0"
+files:
+  exclude:
+    - "build/**/*"
+    - "third_party/**/*"
+    - ".github/**/*"
+    - "examples/*/build/**/*"

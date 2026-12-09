@@ -1,0 +1,10 @@
+CONFIG_IDF_TARGET="esp32s3"
+# AgIsoStack++ plus the VT client need more than the 1 MB default app partition.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# AgIsoStack++ runs on std::thread (pthreads): bigger stacks, and a 4 ms tick
+# to match its update period.
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
+CONFIG_FREERTOS_HZ=250
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+CONFIG_TWAI_ISR_IN_IRAM=y
+CONFIG_COMPILER_CXX_EXCEPTIONS=n

@@ -1,27 +1,64 @@
 # isobus-vt-kit
 #
-# ESP-IDF: add this directory to EXTRA_COMPONENT_DIRS. It becomes the
-# component "isobus-vt-kit" and needs a component named "agisostack" that
-# builds AgIsoStack++ (see README).
+# ESP-IDF: add it as a component, either with the component manager
+# (main/idf_component.yml, see README) or via EXTRA_COMPONENT_DIRS. The
+# component "isobus-vt-kit" also builds AgIsoStack++ and exports its headers,
+# so a project needs nothing else for ISOBUS. Projects that already build
+# AgIsoStack++ themselves (a component named "agisostack") can set the
+# environment variable VTKIT_EXTERNAL_AGISOSTACK=1 to use theirs.
 #
 # Host (PC): cmake -S . -B build && cmake --build build && ctest --test-dir build
-#   AGISOSTACK_DIR: AgIsoStack++ checkout (default third_party/AgIsoStack-plus-plus,
-#   fetched by tools/fetch_agisostack.sh). Without it, only the core library
-#   and the tests that don't need it are built.
+#   AgIsoStack++ comes from AGISOSTACK_DIR, third_party/, or is downloaded
+#   (cmake/agisostack.cmake).
 cmake_minimum_required(VERSION 3.16)
 
 if(ESP_PLATFORM)
+  set(VTKIT_IDF_REQUIRES driver esp_timer pthread freertos)
+  if(DEFINED ENV{VTKIT_EXTERNAL_AGISOSTACK} AND "$ENV{VTKIT_EXTERNAL_AGISOSTACK}")
+    list(APPEND VTKIT_IDF_REQUIRES agisostack)
+    set(VTKIT_OWN_AGISOSTACK OFF)
+  else()
+    set(VTKIT_OWN_AGISOSTACK ON)
+  endif()
+
+  # First pass (dependency scan, script mode): only the requirements matter.
+  if(CMAKE_BUILD_EARLY_EXPANSION)
+    idf_component_register(REQUIRES ${VTKIT_IDF_REQUIRES})
+    return()
+  endif()
+
   file(GLOB VTKIT_CORE_SOURCES "${CMAKE_CURRENT_LIST_DIR}/src/*.cpp")
   file(GLOB VTKIT_ESP_SOURCES "${CMAKE_CURRENT_LIST_DIR}/src/esp/*.cpp")
+  set(VTKIT_SRCS ${VTKIT_CORE_SOURCES} ${VTKIT_ESP_SOURCES})
+  set(VTKIT_INCLUDES "include")
+  if(VTKIT_OWN_AGISOSTACK)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/agisostack.cmake)
+    vtkit_find_agisostack()
+    set(AGIS "${VTKIT_AGISOSTACK_DIR}")
+    file(GLOB AGIS_SOURCES "${AGIS}/isobus/src/*.cpp" "${AGIS}/utility/src/*.cpp")
+    list(APPEND AGIS_SOURCES "${AGIS}/hardware_integration/src/can_hardware_interface.cpp"
+                             "${AGIS}/hardware_integration/src/twai_plugin.cpp")
+    list(APPEND VTKIT_SRCS ${AGIS_SOURCES})
+    list(APPEND VTKIT_INCLUDES "${AGIS}/isobus/include" "${AGIS}/utility/include" "${AGIS}/hardware_integration/include")
+  endif()
+
   idf_component_register(
-    SRCS ${VTKIT_CORE_SOURCES} ${VTKIT_ESP_SOURCES}
-    INCLUDE_DIRS "include"
+    SRCS ${VTKIT_SRCS}
+    INCLUDE_DIRS ${VTKIT_INCLUDES}
     PRIV_INCLUDE_DIRS "src"
-    REQUIRES agisostack driver esp_timer)
+    REQUIRES ${VTKIT_IDF_REQUIRES})
+
+  if(VTKIT_OWN_AGISOSTACK)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC CAN_PORT_MAXIMUM_VALUE=1 ISOBUS_TWAI_AVAILABLE)
+    # Third-party code: don't let its warnings fail the build.
+    set_source_files_properties(${AGIS_SOURCES} PROPERTIES COMPILE_OPTIONS
+                                "-Wno-error;-Wno-missing-field-initializers;-Wno-unused-parameter")
+    message(STATUS "isobus-vt-kit: AgIsoStack++ from ${AGIS}")
+  endif()
   return()
 endif()
 
-project(isobus_vt_kit VERSION 0.1.0 LANGUAGES CXX)
+project(isobus_vt_kit VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,12 +71,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(vtkit_core PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wno-sign-conversion)
 endif()
 
-# AgIsoStack++ (only for the host tools: validation and preview)
-set(AGISOSTACK_DIR ${CMAKE_CURRENT_LIST_DIR}/third_party/AgIsoStack-plus-plus CACHE PATH "AgIsoStack-plus-plus checkout")
-if(NOT TARGET isobus::Isobus AND EXISTS ${AGISOSTACK_DIR}/CMakeLists.txt)
+# AgIsoStack++ (only for the host tools: validation and preview). Skipped
+# when the parent project already provides isobus::Isobus.
+option(VTKIT_HOST_TOOLS "Build vtkit::host (needs AgIsoStack++, downloaded if not found)" ON)
+if(VTKIT_HOST_TOOLS AND NOT TARGET isobus::Isobus)
+  include(${CMAKE_CURRENT_LIST_DIR}/cmake/agisostack.cmake)
+  vtkit_find_agisostack()
   set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
   set(CAN_DRIVER "VirtualCAN" CACHE STRING "" FORCE)
-  add_subdirectory(${AGISOSTACK_DIR} agisostack EXCLUDE_FROM_ALL)
+  add_subdirectory(${VTKIT_AGISOSTACK_DIR} agisostack EXCLUDE_FROM_ALL)
 endif()
 
 if(TARGET isobus::Isobus)

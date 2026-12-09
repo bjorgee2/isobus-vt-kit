@@ -11,11 +11,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Terminal list in sync
         run: python3 tools/gen_terminals.py --check
-      - name: Fetch AgIsoStack++
-        run: tools/fetch_agisostack.sh
-      - name: Build
+      - name: Build (downloads the pinned AgIsoStack++)
         run: |
           cmake -S . -B build
           cmake --build build -j
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  esp-idf:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build examples/hello_vt (component manager + AgIsoStack++ download)
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          cd examples/hello_vt
+          idf.py set-target esp32s3
+          idf.py build

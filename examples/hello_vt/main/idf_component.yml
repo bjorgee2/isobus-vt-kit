@@ -1,0 +1,7 @@
+dependencies:
+  idf: ">=5.0"
+  isobus-vt-kit:
+    # In your own project, use the git release instead of this path:
+    #   git: https://github.com/bjorgee2/isobus-vt-kit.git
+    #   version: v0.2.0
+    path: ../../..
