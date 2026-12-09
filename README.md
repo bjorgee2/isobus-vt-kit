@@ -8,7 +8,7 @@ It came out of [LiquidBlockage](https://github.com/bjorgee2/LiquidBlockage), a r
 |---|---|---|
 | `vtkit::core` | `PoolWriter`: writes ISO 11783-6 object pools laid out for the terminal's mask, soft key size, fonts and VT version. Also the terminal knowledge base and rejection decoding. | Anywhere, no dependencies |
 | `vtkit::host` | `validate_pool` (AgIsoStack++'s VT server parser plus version, bounds and font checks) and `render_mask_svg` previews | PC, tests and CI |
-| `vtkit::esp` | `VtSession` (connection, per-terminal upload, value cache, operator input, terminal swap handling), log sink, TWAI bus-off recovery, bus monitor | ESP32 with ESP-IDF |
+| `vtkit::esp` | `VtSession` (connection, per-terminal upload, value cache, operator input, VT swap and selection), log sink, TWAI bus-off recovery, bus monitor | ESP32 with ESP-IDF |
 
 ## The common point: terminals and lessons
 
@@ -64,6 +64,8 @@ vt.begin(icf, build, o);
 if (vt.poll(20)) { /* just (re)connected: everything will be sent again */ }
 if (vt.connected()) { vt.set_number(2001, value); }
 ```
+
+With more than one VT, `vt.next_vt()` (e.g. from a "NEXT VT" soft key) moves the screens to the next one. `vt.vts()` lists them. Store `vt.vt_name()` after a connection and pass it as `SessionOptions::preferredVt` next time to start on the same VT. A VT that is switched off or swapped is replaced automatically.
 
 ### On a PC
 

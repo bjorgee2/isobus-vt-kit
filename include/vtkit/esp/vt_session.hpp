@@ -13,9 +13,11 @@
 //    when the VT (re)connects so everything is sent again.
 //  - Soft key / button releases and numeric input are queued from the VT
 //    client's thread and handed to your thread with drain().
-//  - Terminal swaps: while no VT is connected it roll-calls the network
-//    (address claim requests) so a VT that was switched off is dropped and
-//    the next one is used.
+//  - More than one VT, or a VT swapped or switched off: every VT on the bus
+//    is tracked by its once-a-second VT Status message. If ours goes quiet
+//    and another one is talking, the session moves to it, the same as a
+//    restart would. next_vt() moves to the next VT on request (a "NEXT VT"
+//    key). The VT used last can be preferred at power-up.
 //  - Diagnostics: connection step in words, terminal geometry and fonts,
 //    match against the known terminal list, last pool rejection.
 //
@@ -36,7 +38,9 @@
 
 namespace isobus
 {
+	class CANMessage;
 	class InternalControlFunction;
+	class PartneredControlFunction;
 	class VirtualTerminalClient;
 } // namespace isobus
 
@@ -54,6 +58,19 @@ namespace vtkit
 			std::uint16_t initialMask = 0; ///< the working set's active mask in the pool
 			const char *labelPrefix = "VK"; ///< 2 characters, e.g. your product's initials
 			Design design; ///< what the builder draws in
+			/// NAME of the VT to use if it is on the bus (store vt_name() after
+			/// each connection to come back to the VT used last). 0 = the first
+			/// VT found.
+			std::uint64_t preferredVt = 0;
+		};
+
+		/// A VT seen on the bus.
+		struct VtSeen
+		{
+			std::uint64_t name; ///< 0 until its address claim has been seen
+			std::uint8_t address;
+			bool alive; ///< VT Status received in the last 3 s
+			bool ours; ///< the VT the session is bound to
 		};
 
 		class VtSession
@@ -78,12 +95,12 @@ namespace vtkit
 			/// cleared and everything should be sent again. Resets the command
 			/// budget to `commandBudget`.
 			///
-			/// While no VT is connected it also asks the network for address
-			/// claims every few seconds. AgIsoStack++ only drops a silent VT
-			/// (switched off, unplugged) after it misses two network-wide
-			/// requests, and only then lets the session move to another VT.
-			/// Terminals don't send those requests themselves, so without this
-			/// a swapped or restarted terminal is never picked up.
+			/// While no VT is connected it also:
+			///  - asks the network for address claims every few seconds, so
+			///    VTs that just appeared are known by NAME;
+			///  - moves to another VT if ours has stopped sending VT Status and
+			///    another one is sending it (after 8 s, or 20 s while waiting
+			///    for the preferred VT).
 			bool poll(int commandBudget);
 
 			bool connected() const;
@@ -107,8 +124,17 @@ namespace vtkit
 			/// Operator input since the last call (empty while disconnected).
 			void drain(std::vector<Event> &out);
 
-			/// Drop the connection and connect (and upload if needed) again.
+			/// Drop the connection and connect (and upload if needed) again,
+			/// starting from scratch as after a power cycle.
 			void restart();
+
+			/// Move to the next VT on the bus (in NAME order, wrapping). With a
+			/// single VT this reconnects to it. Thread-safe: done in poll().
+			void next_vt();
+			/// VTs seen on the bus.
+			std::vector<VtSeen> vts() const;
+			/// NAME of the VT the session is bound to (0 = not bound yet).
+			std::uint64_t vt_name() const;
 
 			/// Console diagnostics. `namer` turns object IDs into names in the
 			/// rejection report.
@@ -119,12 +145,29 @@ namespace vtkit
 			isobus::VirtualTerminalClient *client() const { return vtClient.get(); }
 
 		private:
+			void bind(std::uint64_t vtName, const char *why);
+			static void on_vt_message(const isobus::CANMessage &message, void *parent);
+			bool vt_alive(std::uint64_t vtName, std::int64_t now) const;
+			std::uint64_t pick_vt(std::uint64_t after, bool next) const;
 			static bool pool_chunk(std::uint32_t index, std::uint32_t offset, std::uint32_t length, std::uint8_t *buffer, void *parent);
 			void prepare_upload_pool();
 			Target reported_target() const;
 
 			static VtSession *instance;
+			std::shared_ptr<isobus::InternalControlFunction> icf;
+			std::shared_ptr<isobus::PartneredControlFunction> partner;
 			std::shared_ptr<isobus::VirtualTerminalClient> vtClient;
+			struct Seen
+			{
+				std::uint64_t name;
+				std::uint8_t address;
+				std::int64_t lastStatusUs;
+			};
+			mutable std::mutex seenMutex;
+			std::vector<Seen> seen;
+			std::atomic<int> requests{ 0 }; ///< 1 = next VT, 2 = restart
+			std::uint64_t boundName = 0;
+			std::int64_t boundAtUs = 0;
 			PoolBuilder builder;
 			SessionOptions options;
 			std::vector<std::uint8_t> designPool;
@@ -146,7 +189,6 @@ namespace vtkit
 			std::uint8_t canPort = 0;
 			std::int64_t disconnectedSinceUs = 0;
 			std::int64_t lastClaimRequestUs = 0;
-			std::uint64_t lastPartnerName = 0;
 			int lastLoggedState = -1;
 			int budget = 0;
 			std::uint16_t activeMask = 0;

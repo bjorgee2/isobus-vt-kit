@@ -31,9 +31,20 @@ Terminals store pools under a version label (7 characters) and load them from me
   - **New terminal at another address:** the session stays bound to the old, silent one forever.
   - **New terminal at the same address (0x26):** the old one loses the address, but the partner only takes the new NAME on a *later* claim, which never comes unless someone asks.
 
-**Fix:** `VtSession::poll` roll-calls the network while no VT is connected. It sends a network-wide request for address claim 3 s after the connection drops, then every 4 s for a minute, then every 30 s. The silent terminal misses two requests and goes offline. The new one answers, and the partner and VT client move to it. The upload follows (or the pool is loaded from the terminal's memory).
+**First fix (not enough on real displays):** roll-call the network while no VT is connected, with network-wide requests for address claim. The silent terminal misses two of them and goes offline, and the partner moves to the one that answers. This worked on the simulated bus, but on the Integra and InCommand Go the module still had to be restarted.
 
-`test/vt_swap_test.cpp` reproduces both cases on a virtual CAN bus, with and without the roll-call.
+**Fix that doesn't depend on the network manager's offline logic:** do what a restart does.
+
+- `VtSession` listens to every VT's VT Status message (once a second, global) and keeps a list of VTs by NAME.
+- If the VT in use has stopped sending status, no connection for 8 s, and another VT is sending it, the session:
+  1. terminates the VT client;
+  2. deactivates the partner (the network manager keeps its VT as an external control function);
+  3. creates a new partner filtered on the new VT's NAME (identity number, manufacturer, ECU and function instance), which is matched at once to the known VT;
+  4. starts a fresh VT client.
+- The roll-call is kept, because the network manager drops global messages from a source it has no claim for. A VT is only seen once it has claimed.
+- The same rebind handles a "NEXT VT" key (`next_vt()`) and `restart()`. The firmware stores `vt_name()` after each connection and passes it back as `SessionOptions::preferredVt`, so the VT used last is chosen at power-up (waiting up to 20 s for it).
+
+`test/vt_swap_test.cpp` reproduces the swap on a virtual CAN bus and checks each step of the rebind.
 
 ## The CAN bus itself
 

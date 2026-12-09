@@ -4,6 +4,8 @@
 #include "vtkit/terminals.hpp"
 
 #include "isobus/isobus/can_NAME_filter.hpp"
+#include "isobus/isobus/can_general_parameter_group_numbers.hpp"
+#include "isobus/isobus/can_message.hpp"
 #include "isobus/isobus/can_network_manager.hpp"
 #include "isobus/isobus/can_partnered_control_function.hpp"
 #include "isobus/isobus/isobus_virtual_terminal_client.hpp"
@@ -11,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -21,11 +24,23 @@ namespace vtkit
 		namespace
 		{
 			const char *TAG = "vt";
-		}
+
+			constexpr std::int64_t kAliveUs = 3000000; ///< VT Status is sent every second
+			constexpr std::int64_t kSwitchAfterUs = 8000000; ///< without a connection, before moving to another VT
+			constexpr std::int64_t kWaitForPreferredUs = 20000000; ///< the same, while bound to the preferred VT
+			constexpr std::uint8_t kVtStatusFunction = 0xFE;
+
+			std::string name_text(std::uint64_t name)
+			{
+				char text[20];
+				std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(name));
+				return text;
+			}
+		} // namespace
 
 		VtSession *VtSession::instance = nullptr;
 
-		bool VtSession::begin(std::shared_ptr<isobus::InternalControlFunction> icf, PoolBuilder poolBuilder, const SessionOptions &opts)
+		bool VtSession::begin(std::shared_ptr<isobus::InternalControlFunction> controlFunction, PoolBuilder poolBuilder, const SessionOptions &opts)
 		{
 			builder = std::move(poolBuilder);
 			options = opts;
@@ -41,13 +56,48 @@ namespace vtkit
 			label = vtkit::version_label(designPool, options.labelPrefix);
 			ESP_LOGI(TAG, "object pool %u bytes, version %s (laid out for each terminal at upload)", static_cast<unsigned>(designPool.size()), label.c_str());
 
-			const std::vector<isobus::NAMEFilter> vtFilter = {
+			icf = controlFunction;
+			canPort = icf->get_can_port();
+			instance = this;
+			activeMask = options.initialMask;
+			isobus::CANNetworkManager::CANNetwork.add_global_parameter_group_number_callback(
+			  static_cast<std::uint32_t>(isobus::CANLibParameterGroupNumber::VirtualTerminalToECU), &VtSession::on_vt_message, this);
+			bind(options.preferredVt, (0 != options.preferredVt) ? "the VT used last" : "the first VT found");
+			return true;
+		}
+
+		// Drop the VT client and its partner and start again from scratch,
+		// bound to one VT (or to any VT if vtName is 0). Deactivating the old
+		// partner leaves its VT known to the network manager, so a new partner
+		// for the same VT is matched at once.
+		void VtSession::bind(std::uint64_t vtName, const char *why)
+		{
+			if (nullptr != vtClient)
+			{
+				vtClient->terminate(); // joins the client's thread
+			}
+			if (nullptr != partner)
+			{
+				isobus::CANNetworkManager::CANNetwork.deactivate_control_function(partner);
+			}
+			std::vector<isobus::NAMEFilter> filter = {
 				isobus::NAMEFilter(isobus::NAME::NAMEParameters::FunctionCode, static_cast<std::uint8_t>(isobus::NAME::Function::VirtualTerminal))
 			};
-			auto partner = isobus::CANNetworkManager::CANNetwork.create_partnered_control_function(icf->get_can_port(), vtFilter);
-			canPort = icf->get_can_port();
+			if (0 != vtName)
+			{
+				const isobus::NAME n(vtName);
+				filter.emplace_back(isobus::NAME::NAMEParameters::IdentityNumber, n.get_identity_number());
+				filter.emplace_back(isobus::NAME::NAMEParameters::ManufacturerCode, n.get_manufacturer_code());
+				filter.emplace_back(isobus::NAME::NAMEParameters::EcuInstance, n.get_ecu_instance());
+				filter.emplace_back(isobus::NAME::NAMEParameters::FunctionInstance, n.get_function_instance());
+				ESP_LOGI(TAG, "using VT %s (%s)", name_text(vtName).c_str(), why);
+			}
+			else
+			{
+				ESP_LOGI(TAG, "using %s", why);
+			}
+			partner = isobus::CANNetworkManager::CANNetwork.create_partnered_control_function(canPort, filter);
 			vtClient = std::make_shared<isobus::VirtualTerminalClient>(partner, icf);
-			instance = this;
 			// No set_object_pool_scaling(): the pool is laid out for the
 			// terminal in prepare_upload_pool(). (The library's font table maps
 			// 12x16 to 8x12 for scale factors 0.75-1.30.)
@@ -67,9 +117,102 @@ namespace vtkit
 				events.push_back({ Event::Kind::Numeric, e.objectID, e.value });
 			});
 
+			uploadPool.clear();
+			servedVersion = 0;
+			wasConnected = false;
+			lastLoggedState = -1;
+			boundName = vtName;
+			boundAtUs = esp_timer_get_time();
+			disconnectedSinceUs = boundAtUs;
+			{
+				std::lock_guard<std::mutex> lock(eventMutex);
+				events.clear();
+			}
 			vtClient->initialize(true);
-			activeMask = options.initialMask;
-			return true;
+		}
+
+		// CAN thread: every VT broadcasts VT Status once a second.
+		void VtSession::on_vt_message(const isobus::CANMessage &message, void *parent)
+		{
+			auto *self = static_cast<VtSession *>(parent);
+			if ((nullptr == self) || (message.get_data_length() < 1) || (kVtStatusFunction != message.get_uint8_at(0)) ||
+			    (message.get_can_port_index() != self->canPort))
+			{
+				return;
+			}
+			const std::uint8_t address = message.get_identifier().get_source_address();
+			std::uint64_t name = 0;
+			if (auto source = message.get_source_control_function())
+			{
+				name = source->get_NAME().get_full_name();
+			}
+			const std::int64_t now = esp_timer_get_time();
+			std::lock_guard<std::mutex> lock(self->seenMutex);
+			// Anything else at this address is stale (a swapped terminal)
+			self->seen.erase(std::remove_if(self->seen.begin(), self->seen.end(),
+			                                [&](const Seen &v) { return (v.address == address) && (v.name != name); }),
+			                 self->seen.end());
+			for (auto &v : self->seen)
+			{
+				if (v.name == name)
+				{
+					v.address = address;
+					v.lastStatusUs = now;
+					return;
+				}
+			}
+			if (self->seen.size() < 16)
+			{
+				self->seen.push_back({ name, address, now });
+			}
+		}
+
+		bool VtSession::vt_alive(std::uint64_t vtName, std::int64_t now) const
+		{
+			std::lock_guard<std::mutex> lock(seenMutex);
+			for (const auto &v : seen)
+			{
+				if ((v.name == vtName) && ((now - v.lastStatusUs) < kAliveUs))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// A live VT with a known NAME: the preferred one if `next` is false and
+		// it is alive, else the first one after `after` in NAME order (wrapping).
+		std::uint64_t VtSession::pick_vt(std::uint64_t after, bool next) const
+		{
+			const std::int64_t now = esp_timer_get_time();
+			std::vector<std::uint64_t> names;
+			{
+				std::lock_guard<std::mutex> lock(seenMutex);
+				for (const auto &v : seen)
+				{
+					if ((0 != v.name) && ((now - v.lastStatusUs) < kAliveUs))
+					{
+						names.push_back(v.name);
+					}
+				}
+			}
+			if (names.empty())
+			{
+				return 0;
+			}
+			if (!next && (0 != options.preferredVt) && (std::find(names.begin(), names.end(), options.preferredVt) != names.end()))
+			{
+				return options.preferredVt;
+			}
+			std::sort(names.begin(), names.end());
+			for (std::uint64_t n : names)
+			{
+				if (n > after)
+				{
+					return n;
+				}
+			}
+			return names.front();
 		}
 
 		// Called by the VT client (its thread) for each chunk of the upload.
@@ -163,24 +306,29 @@ namespace vtkit
 			const bool justConnected = isConnected && !wasConnected;
 			wasConnected = isConnected;
 
-			// Which VT we're paired with (changes when terminals are swapped)
-			if (auto partner = vtClient->get_partner_control_function())
+			const std::int64_t now = esp_timer_get_time();
+			const int request = requests.exchange(0);
+			if (2 == request)
 			{
-				const std::uint64_t name = partner->get_NAME().get_full_name();
-				if ((0 != name) && (name != lastPartnerName))
+				bind(boundName, "restart requested");
+				return false;
+			}
+			if (1 == request)
+			{
+				const std::uint64_t current = vt_name();
+				const std::uint64_t target = pick_vt(current, true);
+				if (0 == target)
 				{
-					if (0 != lastPartnerName)
-					{
-						ESP_LOGI(TAG, "now paired with a different VT (NAME %016llX)", static_cast<unsigned long long>(name));
-					}
-					lastPartnerName = name;
+					ESP_LOGW(TAG, "next VT: no VT with a known NAME is on the bus");
 				}
+				else
+				{
+					bind(target, (target == current) ? "only VT on the bus, reconnecting" : "next VT requested");
+					options.preferredVt = target;
+				}
+				return false;
 			}
 
-			// No VT: roll-call the network so a silent VT is dropped and a new
-			// (or restarted) one is adopted. 3 s grace, then every 4 s for a
-			// minute, then every 30 s.
-			const std::int64_t now = esp_timer_get_time();
 			if (isConnected)
 			{
 				disconnectedSinceUs = 0;
@@ -192,13 +340,29 @@ namespace vtkit
 					disconnectedSinceUs = now;
 				}
 				const std::int64_t away = now - disconnectedSinceUs;
+
+				// Ask everyone to claim, so new VTs are known by NAME and a
+				// silent one is eventually dropped by the network manager.
+				// 3 s grace, then every 4 s for a minute, then every 30 s.
 				const std::int64_t interval = (away < 60000000) ? 4000000 : 30000000;
 				if ((away > 3000000) && ((now - lastClaimRequestUs) >= interval))
 				{
 					lastClaimRequestUs = now;
-					if (isobus::CANNetworkManager::CANNetwork.send_request_for_address_claim(canPort))
+					isobus::CANNetworkManager::CANNetwork.send_request_for_address_claim(canPort);
+				}
+
+				// Our VT is gone (switched off, unplugged, swapped) but another
+				// is talking: move to it.
+				const std::uint64_t current = vt_name();
+				const bool waitingForPreferred = (0 != options.preferredVt) && (current == options.preferredVt);
+				const std::int64_t patience = waitingForPreferred ? kWaitForPreferredUs : kSwitchAfterUs;
+				if ((away > patience) && ((now - boundAtUs) > patience) && ((0 == current) || !vt_alive(current, now)))
+				{
+					const std::uint64_t target = pick_vt(current, false);
+					if ((0 != target) && (target != current))
 					{
-						ESP_LOGD(TAG, "no VT: requesting address claims to find one");
+						bind(target, (0 == current) ? "first VT found" : "the VT in use stopped answering");
+						return false;
 					}
 				}
 			}
@@ -370,10 +534,35 @@ namespace vtkit
 
 		void VtSession::restart()
 		{
-			if (nullptr != vtClient)
+			requests = 2;
+		}
+
+		void VtSession::next_vt()
+		{
+			requests = 1;
+		}
+
+		std::uint64_t VtSession::vt_name() const
+		{
+			if ((nullptr != partner) && (0 != partner->get_NAME().get_full_name()))
 			{
-				vtClient->restart_communication();
+				return partner->get_NAME().get_full_name();
 			}
+			return boundName;
+		}
+
+		std::vector<VtSeen> VtSession::vts() const
+		{
+			const std::int64_t now = esp_timer_get_time();
+			const std::uint64_t ours = vt_name();
+			std::vector<VtSeen> out;
+			std::lock_guard<std::mutex> lock(seenMutex);
+			for (const auto &v : seen)
+			{
+				out.push_back({ v.name, v.address, (now - v.lastStatusUs) < kAliveUs, (0 != v.name) && (v.name == ours) });
+			}
+			std::sort(out.begin(), out.end(), [](const VtSeen &a, const VtSeen &b) { return a.name < b.name; });
+			return out;
 		}
 
 		void VtSession::print_diagnostics(const ObjectNamer &namer) const
@@ -402,11 +591,25 @@ namespace vtkit
 			auto vtCf = vtClient->get_partner_control_function();
 			if ((nullptr != vtCf) && vtCf->get_address_valid())
 			{
-				std::printf("  VT found at address 0x%02X\n", vtCf->get_address());
+				std::printf("  using VT %s at address 0x%02X\n", name_text(vtCf->get_NAME().get_full_name()).c_str(), vtCf->get_address());
+			}
+			else if (0 != boundName)
+			{
+				std::printf("  waiting for VT %s (not on the bus)\n", name_text(boundName).c_str());
 			}
 			else
 			{
 				std::printf("  no VT found on the bus yet\n");
+			}
+			const auto list = vts();
+			for (const auto &v : list)
+			{
+				std::printf("  %s VT at 0x%02X, NAME %s%s\n", v.ours ? "*" : " ", v.address, (0 != v.name) ? name_text(v.name).c_str() : "(not claimed yet)",
+				            v.alive ? "" : "  (silent)");
+			}
+			if (list.size() > 1)
+			{
+				std::printf("  'vt next' (or the NEXT VT key) moves the screens to the next VT\n");
 			}
 			if (!vtClient->get_is_connected())
 			{
