@@ -292,6 +292,25 @@ namespace vtkit
 							children(*obj, x, y);
 							break;
 
+						case VirtualTerminalObjectType::Button:
+						{
+							auto button = std::static_pointer_cast<isobus::Button>(obj);
+							out << "<rect x='" << x << "' y='" << y << "' width='" << w << "' height='" << h << "' fill='" << colour_hex(ws, button->get_background_color())
+							    << "' stroke='" << colour_hex(ws, button->get_border_colour()) << "' stroke-width='2'/>\n";
+							children(*obj, x, y);
+						}
+						break;
+
+						case VirtualTerminalObjectType::ObjectPointer:
+						{
+							const std::uint16_t target = std::static_pointer_cast<isobus::ObjectPointer>(obj)->get_value();
+							if ((target != vtkit::kNullId) && (tree.count(target) != 0))
+							{
+								draw(target, x, y);
+							}
+						}
+						break;
+
 						default:
 							break;
 					}
