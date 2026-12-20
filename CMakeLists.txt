@@ -28,8 +28,9 @@ if(ESP_PLATFORM)
   endif()
 
   file(GLOB VTKIT_CORE_SOURCES "${CMAKE_CURRENT_LIST_DIR}/src/*.cpp")
+  file(GLOB VTKIT_SESSION_SOURCES "${CMAKE_CURRENT_LIST_DIR}/src/session/*.cpp")
   file(GLOB VTKIT_ESP_SOURCES "${CMAKE_CURRENT_LIST_DIR}/src/esp/*.cpp")
-  set(VTKIT_SRCS ${VTKIT_CORE_SOURCES} ${VTKIT_ESP_SOURCES})
+  set(VTKIT_SRCS ${VTKIT_CORE_SOURCES} ${VTKIT_SESSION_SOURCES} ${VTKIT_ESP_SOURCES})
   set(VTKIT_INCLUDES "include")
   if(VTKIT_OWN_AGISOSTACK)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/agisostack.cmake)
@@ -58,7 +59,7 @@ if(ESP_PLATFORM)
   return()
 endif()
 
-project(isobus_vt_kit VERSION 0.2.0 LANGUAGES CXX)
+project(isobus_vt_kit VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -71,6 +72,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(vtkit_core PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wno-sign-conversion)
 endif()
 
+# Simulated VT for host tests (frame level, no dependencies)
+add_library(vtkit_sim STATIC src/host/sim_vt.cpp)
+add_library(vtkit::sim ALIAS vtkit_sim)
+target_include_directories(vtkit_sim PUBLIC ${CMAKE_CURRENT_LIST_DIR}/include)
+target_compile_features(vtkit_sim PUBLIC cxx_std_17)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(vtkit_sim PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wno-sign-conversion)
+endif()
+
 # AgIsoStack++ (only for the host tools: validation and preview). Skipped
 # when the parent project already provides isobus::Isobus.
 option(VTKIT_HOST_TOOLS "Build vtkit::host (needs AgIsoStack++, downloaded if not found)" ON)
@@ -78,22 +88,44 @@ if(VTKIT_HOST_TOOLS AND NOT TARGET isobus::Isobus)
   include(${CMAKE_CURRENT_LIST_DIR}/cmake/agisostack.cmake)
   vtkit_find_agisostack()
   set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-  set(CAN_DRIVER "VirtualCAN" CACHE STRING "" FORCE)
+  if(CAN_STACK_DISABLE_THREADS)
+    # The VirtualCAN driver needs threads; the threadless tests bring their own
+    set(CAN_DRIVER "SocketCAN" CACHE STRING "" FORCE)
+  else()
+    set(CAN_DRIVER "VirtualCAN" CACHE STRING "" FORCE)
+  endif()
   add_subdirectory(${VTKIT_AGISOSTACK_DIR} agisostack EXCLUDE_FROM_ALL)
 endif()
 
 if(TARGET isobus::Isobus)
-  add_library(vtkit_host STATIC src/host/validate.cpp src/host/render_svg.cpp)
-  add_library(vtkit::host ALIAS vtkit_host)
-  # Isobus and HardwareIntegration are static libraries that need each other
+  # The VT session (portable: same code as on ESP-IDF and Arduino). Runs the
+  # VT client from poll() if AgIsoStack++ is built with CAN_STACK_DISABLE_THREADS.
+  add_library(vtkit_session STATIC src/session/vt_session.cpp src/session/log_sink.cpp src/session/isobus_fixes.cpp
+                                   src/session/platform.cpp)
+  add_library(vtkit::session ALIAS vtkit_session)
   if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_link_libraries(vtkit_host PUBLIC vtkit_core "$<LINK_GROUP:RESCAN,isobus::Isobus,isobus::HardwareIntegration>" isobus::Utility)
+    target_link_libraries(vtkit_session PUBLIC vtkit_core "$<LINK_GROUP:RESCAN,isobus::Isobus,isobus::HardwareIntegration>" isobus::Utility)
   else()
-    target_link_libraries(vtkit_host PUBLIC vtkit_core isobus::Isobus isobus::HardwareIntegration isobus::Utility)
+    target_link_libraries(vtkit_session PUBLIC vtkit_core isobus::Isobus isobus::HardwareIntegration isobus::Utility)
+  endif()
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(vtkit_session PRIVATE -Wall -Wextra)
   endif()
 
-  add_executable(vtkit_iop_preview tools/iop_preview.cpp)
-  target_link_libraries(vtkit_iop_preview PRIVATE vtkit_host)
+  # Validation and previews use AgIsoStack++'s VT server, which needs threads
+  if(NOT CAN_STACK_DISABLE_THREADS)
+    add_library(vtkit_host STATIC src/host/validate.cpp src/host/render_svg.cpp)
+    add_library(vtkit::host ALIAS vtkit_host)
+    # Isobus and HardwareIntegration are static libraries that need each other
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_link_libraries(vtkit_host PUBLIC vtkit_core "$<LINK_GROUP:RESCAN,isobus::Isobus,isobus::HardwareIntegration>" isobus::Utility)
+    else()
+      target_link_libraries(vtkit_host PUBLIC vtkit_core isobus::Isobus isobus::HardwareIntegration isobus::Utility)
+    endif()
+
+    add_executable(vtkit_iop_preview tools/iop_preview.cpp)
+    target_link_libraries(vtkit_iop_preview PRIVATE vtkit_host)
+  endif()
 endif()
 
 option(VTKIT_BUILD_TESTS "Build isobus-vt-kit tests" ${PROJECT_IS_TOP_LEVEL})
@@ -102,6 +134,13 @@ if(VTKIT_BUILD_TESTS)
   add_executable(vtkit_core_tests test/core_tests.cpp)
   target_link_libraries(vtkit_core_tests PRIVATE vtkit_core)
   add_test(NAME vtkit_core_tests COMMAND vtkit_core_tests)
+  if(TARGET vtkit_session AND CAN_STACK_DISABLE_THREADS)
+    # VtSession without threads (as on Arduino) against the simulated VT:
+    #   cmake -S . -B build-nothreads -DCAN_STACK_DISABLE_THREADS=ON
+    add_executable(vtkit_session_tests test/session_tests.cpp)
+    target_link_libraries(vtkit_session_tests PRIVATE vtkit_session vtkit_sim)
+    add_test(NAME vtkit_session_tests COMMAND vtkit_session_tests)
+  endif()
   if(TARGET vtkit_host)
     add_executable(vtkit_pool_tests test/pool_tests.cpp)
     target_link_libraries(vtkit_pool_tests PRIVATE vtkit_host)

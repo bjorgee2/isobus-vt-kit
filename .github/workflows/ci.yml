@@ -18,6 +18,17 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  host-nothreads:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build without threads (as on Arduino)
+        run: |
+          cmake -S . -B build-nothreads -DCAN_STACK_DISABLE_THREADS=ON
+          cmake --build build-nothreads -j
+      - name: Test (VtSession against the simulated VT)
+        run: ctest --test-dir build-nothreads --output-on-failure
+
   esp-idf:
     runs-on: ubuntu-latest
     container: espressif/idf:v5.4.2

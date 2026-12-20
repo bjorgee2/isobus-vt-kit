@@ -3,6 +3,25 @@
 Versions are git tags (`vX.Y.Z`). Projects pin one in `main/idf_component.yml`
 (ESP-IDF) or `FetchContent_Declare(... GIT_TAG ...)` (CMake).
 
+## v0.3.0
+
+- VtSession is portable: `vtkit::VtSession` (`vtkit/vt_session.hpp`), also
+  `install_log_sink` and `answer_address_claim_requests`. The `vtkit::esp`
+  names and `vtkit/esp/*.hpp` headers remain as aliases.
+- Runs without threads (`CAN_STACK_DISABLE_THREADS`, or any Arduino build):
+  `poll()` runs the VT client. Clock and logs come from `vtkit/platform.hpp`
+  (`esp_timer`/`ESP_LOG` on ESP-IDF, AgIsoStack++'s time source and
+  `set_log_output()` elsewhere).
+- PlatformIO / Arduino: `library.json`, which builds AgIsoStack++ at the
+  pinned revision (`tools/platformio_agisostack.py`). Used by
+  ESP32-PWM-Output on the Portenta Machine Control.
+- `SessionOptions::keyPressAndHold`: report press / hold / release.
+- PoolWriter: Button (type 6) and Object Pointer (type 27) objects; initial
+  values for output and input numbers. Validation and SVG previews handle
+  both.
+- `vtkit::sim`: simulated VT for firmware tests (`vtkit/host/sim_vt.hpp`),
+  and `session_tests`, VtSession without threads against it (new CI job).
+
 ## v0.2.0
 
 - ESP-IDF component manager support (`idf_component.yml`). Projects add one

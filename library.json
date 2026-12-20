@@ -1,0 +1,32 @@
+{
+  "name": "isobus-vt-kit",
+  "version": "0.3.0",
+  "description": "ISOBUS Virtual Terminal toolkit: VT object pool writer, terminal knowledge base and VT session, on AgIsoStack++ (built in, at the tested revision)",
+  "keywords": "isobus, iso11783, virtual terminal, agisostack, can",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bjorgee2/isobus-vt-kit.git"
+  },
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include",
+    "srcFilter": [
+      "+<pool_writer.cpp>",
+      "+<terminals.cpp>",
+      "+<rejection.cpp>",
+      "+<session/*.cpp>"
+    ],
+    "extraScript": "tools/platformio_agisostack.py",
+    "libArchive": true
+  },
+  "export": {
+    "exclude": [
+      "build*",
+      "third_party",
+      ".github",
+      "examples"
+    ]
+  }
+}

@@ -25,6 +25,7 @@ namespace vtkit
 					case VirtualTerminalObjectType::OutputRectangle:
 					case VirtualTerminalObjectType::OutputLinearBarGraph:
 					case VirtualTerminalObjectType::Container:
+					case VirtualTerminalObjectType::Button:
 						return true;
 					default:
 						return false;
@@ -96,6 +97,11 @@ namespace vtkit
 					limitW = target.softKeyWidth;
 					limitH = target.softKeyHeight;
 				}
+				else if (t == VirtualTerminalObjectType::Button)
+				{
+					limitW = obj->get_width();
+					limitH = obj->get_height();
+				}
 				else
 				{
 					continue;
@@ -103,6 +109,11 @@ namespace vtkit
 				for (std::uint16_t i = 0; i < obj->get_number_children(); i++)
 				{
 					auto it = tree.find(obj->get_child_id(i));
+					// An object pointer takes the size of what it points at (as built)
+					if ((it != tree.end()) && (it->second->get_object_type() == VirtualTerminalObjectType::ObjectPointer))
+					{
+						it = tree.find(std::static_pointer_cast<isobus::ObjectPointer>(it->second)->get_value());
+					}
 					if ((it == tree.end()) || !has_size(it->second->get_object_type()))
 					{
 						continue;

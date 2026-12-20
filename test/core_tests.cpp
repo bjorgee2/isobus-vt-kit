@@ -83,6 +83,30 @@ TEST("pool writer: object types and chosen fonts are recorded")
 	CHECK(std::strcmp(to_string(ObjectType::OutputString), "output string") == 0);
 }
 
+TEST("pool writer: button and object pointer bytes (ISO 11783-6 Annex A)")
+{
+	Target big;
+	big.maskPixels = 960; // twice the design
+	PoolWriter w(big);
+	w.object_pointer(700, 701);
+	w.button(710, 100, 40, 8, 1, 9, 0x03, { { 700, 5, 6 } });
+	const std::vector<std::uint8_t> expected = {
+		0xBC, 0x02, 27, 0xBD, 0x02, // object pointer 700 -> 701
+		0xC6, 0x02, 6, 200, 0, 80, 0, 8, 1, 9, 0x01, 1, 0, // button 710: 200x80, latchable only (v3)
+		0xBC, 0x02, 10, 0, 12, 0 // child 700 at (10, 12)
+	};
+	CHECK(w.ok());
+	CHECK(w.bytes() == expected);
+	CHECK(w.object_types().at(710) == ObjectType::Button);
+	CHECK(std::strcmp(to_string(ObjectType::ObjectPointer), "object pointer") == 0);
+
+	Target v4;
+	v4.vtVersion = 4;
+	PoolWriter w4(v4);
+	w4.button(710, 100, 40, 8, 1, 9, 0x03, {});
+	CHECK(w4.bytes()[10] == 0x03); // version 4 option bits kept
+}
+
 TEST("helpers: fit, crc and version label")
 {
 	CHECK(fit("AB", 4) == "AB  ");

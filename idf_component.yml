@@ -1,5 +1,5 @@
-version: "0.2.0"
-description: "ISOBUS Virtual Terminal toolkit: VT object pool writer, terminal knowledge base and ESP32 VT session, on AgIsoStack++ (built in)"
+version: "0.3.0"
+description: "ISOBUS Virtual Terminal toolkit: VT object pool writer, terminal knowledge base and VT session (ESP-IDF, Arduino), on AgIsoStack++ (built in)"
 url: "https://github.com/bjorgee2/isobus-vt-kit"
 repository: "https://github.com/bjorgee2/isobus-vt-kit.git"
 dependencies:
