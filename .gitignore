@@ -8,3 +8,4 @@ examples/*/sdkconfig
 examples/*/sdkconfig.old
 examples/*/managed_components/
 examples/*/dependencies.lock
+build-nothreads/

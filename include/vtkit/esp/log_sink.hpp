@@ -1,24 +1,13 @@
-// AgIsoStack++ log sink for ESP-IDF.
-//
-//  - Routes the stack's log into ESP_LOG.
-//  - Collapses a repeating line (e.g. a CAN error 35 times a second) into
-//    one "repeated N times" line every 5 s, so the console stays usable.
-//  - Captures a VT's object pool rejection so it can be shown later
-//    (vt_rejection_report()).
+// Portable since v0.3.0: see vtkit/log_sink.hpp. Kept for v0.2 projects.
 #pragma once
 
-#include "vtkit/rejection.hpp"
-
-#include <string>
+#include "vtkit/log_sink.hpp"
 
 namespace vtkit
 {
 	namespace esp
 	{
-		/// Install the sink and set the stack's log level to Info.
-		void install_log_sink();
-
-		/// The last pool rejection, decoded ("" if none this session).
-		std::string vt_rejection_report(const ObjectNamer &namer = nullptr);
+		using vtkit::install_log_sink;
+		using vtkit::vt_rejection_report;
 	} // namespace esp
 } // namespace vtkit

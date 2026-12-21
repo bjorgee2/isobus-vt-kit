@@ -92,6 +92,17 @@ TEST("render: masks render to SVG")
 	CHECK(svg.find("NEXT") != std::string::npos);
 }
 
+TEST("render: a button draws its frame and what its object pointer points at")
+{
+	std::vector<std::uint8_t> pool = demo::build(Target{});
+	isobus::VirtualTerminalServerManagedWorkingSet ws;
+	CHECK(ws.parse_iop_into_objects(pool.data(), static_cast<std::uint32_t>(pool.size())));
+	const std::string svg = host::render_mask_svg(ws, demo::MaskForm, 480, 72);
+	CHECK(svg.find("STOPPED") != std::string::npos);
+	CHECK(svg.find("RUNNING") == std::string::npos);
+	CHECK(svg.find("stroke-width='2'/>") != std::string::npos);
+}
+
 int main()
 {
 	return lbtest::run_all();

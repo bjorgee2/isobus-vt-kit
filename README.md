@@ -49,7 +49,7 @@ dependencies:
   idf: ">=5.0"
   isobus-vt-kit:
     git: https://github.com/bjorgee2/isobus-vt-kit.git
-    version: v0.2.0
+    version: v0.3.0
 ```
 
 `idf.py build` downloads the release and records the exact commit in `dependencies.lock`. Commit that file. To upgrade, change `version` and rebuild.
@@ -68,12 +68,14 @@ The component manager that comes with ESP-IDF 5.4 works. If the build fails with
 Using it:
 
 ```cpp
-vtkit::esp::install_log_sink();
-// ... start the CAN stack, create your InternalControlFunction icf
-vtkit::esp::answer_address_claim_requests(icf);
+#include "vtkit/vt_session.hpp"
 
-vtkit::esp::VtSession vt;
-vtkit::esp::SessionOptions o;
+vtkit::install_log_sink();
+// ... start the CAN stack, create your InternalControlFunction icf
+vtkit::answer_address_claim_requests(icf);
+
+vtkit::VtSession vt;
+vtkit::SessionOptions o;
 o.workingSetId = 1000; o.initialMask = 1001; o.labelPrefix = "XY";
 vt.begin(icf, build, o);
 
@@ -83,6 +85,30 @@ if (vt.connected()) { vt.set_number(2001, value); }
 ```
 
 With more than one VT, `vt.next_vt()` (e.g. from a "NEXT VT" soft key) moves the screens to the next one. `vt.vts()` lists them. Store `vt.vt_name()` after a connection and pass it as `SessionOptions::preferredVt` next time to start on the same VT. A VT that is switched off or swapped is replaced automatically.
+
+The session used to live in `vtkit::esp` (`vtkit/esp/vt_session.hpp`). Those names still work; they are aliases of the portable ones.
+
+### On Arduino (PlatformIO), e.g. Portenta Machine Control
+
+The same VtSession runs without threads: AgIsoStack++ is built with `CAN_STACK_DISABLE_THREADS`, and your `loop()` drives everything. In `platformio.ini`:
+
+```ini
+lib_deps =
+    isobus-vt-kit=https://github.com/bjorgee2/isobus-vt-kit.git#v0.3.0
+build_flags =
+    -DCAN_STACK_DISABLE_THREADS
+```
+
+The library's `library.json` builds AgIsoStack++ (from `AGISOSTACK_DIR`, `third_party/`, or a git clone of the pinned revision; needs git) and exports its headers. You provide:
+
+- a `isobus::CANHardwarePlugin` for your board's CAN driver;
+- a clock: `isobus::SystemTiming::override_time_source(&yourTimeSource)` (e.g. from `millis()`), before starting the stack;
+- where log lines go: `vtkit::set_log_output(fn)` (default: `printf`);
+- in `loop()`: `isobus::CANHardwareInterface::update();` then `vt.poll(20)` and your screen updates. `poll()` also runs the VT client.
+
+`SessionOptions::keyPressAndHold = true` reports press, hold and release of soft keys and buttons (`Event::value` = 1, 2, 0) instead of releases only, for hold-to-save buttons.
+
+[ESP32-PWM-Output](https://github.com/bjorgee2/ESP32-PWM-Output) (Portenta Machine Control) uses it this way.
 
 ### On a PC
 
@@ -94,13 +120,22 @@ build/vtkit_iop_preview pool.iop out/   # validate a pool and render its masks
 
 With `-DVTKIT_HOST_TOOLS=OFF`, only `vtkit::core` and its tests are built (no AgIsoStack++).
 
+Without threads (as on Arduino), `vtkit::session` and its tests against the simulated VT:
+
+```sh
+cmake -S . -B build-nothreads -DCAN_STACK_DISABLE_THREADS=ON && cmake --build build-nothreads -j
+ctest --test-dir build-nothreads --output-on-failure
+```
+
+`vtkit::sim` (`vtkit/host/sim_vt.hpp`) is a frame-level simulated VT with no dependencies, for testing firmware against: address claim, VT status, the connection handshake, pool upload over TP/ETP (keeps the uploaded pool), command responses, the last value of every object and the active mask, soft key / button / numeric entry events, Language Command, power off/on and a rejected pool. Feed it the frames your firmware sends and deliver the ones it returns.
+
 In your own CMake project (host tests, tools):
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(isobus_vt_kit
   GIT_REPOSITORY https://github.com/bjorgee2/isobus-vt-kit.git
-  GIT_TAG v0.2.0)
+  GIT_TAG v0.3.0)
 FetchContent_MakeAvailable(isobus_vt_kit)
 target_link_libraries(my_tests PRIVATE vtkit::host)   # or vtkit::core
 ```

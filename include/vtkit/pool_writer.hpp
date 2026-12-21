@@ -39,6 +39,7 @@ namespace vtkit
 		Container = 3,
 		SoftKeyMask = 4,
 		Key = 5,
+		Button = 6,
 		InputNumber = 9,
 		InputList = 10,
 		OutputString = 11,
@@ -49,7 +50,8 @@ namespace vtkit
 		StringVariable = 22,
 		FontAttributes = 23,
 		LineAttributes = 24,
-		FillAttributes = 25
+		FillAttributes = 25,
+		ObjectPointer = 27
 	};
 
 	const char *to_string(ObjectType type);
@@ -144,15 +146,27 @@ namespace vtkit
 		void alarm_mask(std::uint16_t id, std::uint8_t background, std::uint16_t softKeyMask, std::uint8_t priority, std::uint8_t acousticSignal, const std::vector<Child> &children);
 		void soft_key_mask(std::uint16_t id, std::uint8_t background, const std::vector<std::uint16_t> &keys);
 		void key(std::uint16_t id, std::uint8_t background, std::uint8_t keyCode, const std::vector<Child> &children);
+		/// On-screen button (in a data or alarm mask). Size and children in
+		/// the active coordinates. `options` bit 0 = latchable; the rest are
+		/// VT version 4 bits and are dropped for version 3 terminals.
+		void button(std::uint16_t id, std::uint16_t width, std::uint16_t height, std::uint8_t background, std::uint8_t borderColour,
+		            std::uint8_t keyCode, std::uint8_t options, const std::vector<Child> &children);
+		/// Shows the object it points at (change it with Change Numeric
+		/// Value). kNullId shows nothing.
+		void object_pointer(std::uint16_t id, std::uint16_t value);
 
 		// --- Fields (width/height in design coordinates) ---------------------
 		void output_string(std::uint16_t id, std::uint16_t width, std::uint16_t height, std::uint8_t background, std::uint16_t font,
 		                   std::uint8_t options, std::uint16_t variable, std::uint8_t justification, const std::string &value);
+		/// `value` is the value shown until the firmware changes it (unused
+		/// when a variable is referenced).
 		void output_number(std::uint16_t id, std::uint16_t width, std::uint16_t height, std::uint8_t background, std::uint16_t font,
-		                   std::uint8_t options, std::uint16_t variable, float scale, std::uint8_t decimals, std::uint8_t justification);
+		                   std::uint8_t options, std::uint16_t variable, float scale, std::uint8_t decimals, std::uint8_t justification,
+		                   std::uint32_t value = 0);
+		/// `value`: as for output_number. Keep it inside minValue..maxValue.
 		void input_number(std::uint16_t id, std::uint16_t width, std::uint16_t height, std::uint8_t background, std::uint16_t font,
 		                  std::uint16_t variable, std::uint32_t minValue, std::uint32_t maxValue, float scale, std::uint8_t decimals,
-		                  std::uint8_t justification);
+		                  std::uint8_t justification, std::uint32_t value = 0);
 		/// Items are drawn by the VT at the list's origin; build them with
 		/// output_string() first so the list can take their height.
 		void input_list(std::uint16_t id, std::uint16_t width, std::uint16_t height, std::uint16_t variable, const std::vector<std::uint16_t> &items);

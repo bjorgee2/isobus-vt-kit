@@ -49,6 +49,8 @@ namespace vtkit
 				return "soft key mask";
 			case ObjectType::Key:
 				return "key";
+			case ObjectType::Button:
+				return "button";
 			case ObjectType::InputNumber:
 				return "input number";
 			case ObjectType::InputList:
@@ -71,6 +73,8 @@ namespace vtkit
 				return "line attributes";
 			case ObjectType::FillAttributes:
 				return "fill attributes";
+			case ObjectType::ObjectPointer:
+				return "object pointer";
 		}
 		return "object";
 	}
@@ -307,6 +311,30 @@ namespace vtkit
 		children(kids);
 	}
 
+	void PoolWriter::button(std::uint16_t id, std::uint16_t w, std::uint16_t h, std::uint8_t bg, std::uint8_t border, std::uint8_t keyCode,
+	                        std::uint8_t options, const std::vector<Child> &kids)
+	{
+		w = scale_x(w);
+		h = scale_y(h);
+		objectHeight[id] = h;
+		header(id, ObjectType::Button);
+		u16(w);
+		u16(h);
+		u8(bg);
+		u8(border);
+		u8(keyCode);
+		u8((target.vtVersion >= 4) ? options : static_cast<std::uint8_t>(options & 0x01));
+		u8(count(kids.size()));
+		u8(0); // macros
+		children(kids);
+	}
+
+	void PoolWriter::object_pointer(std::uint16_t id, std::uint16_t value)
+	{
+		header(id, ObjectType::ObjectPointer);
+		u16(value);
+	}
+
 	void PoolWriter::output_string(std::uint16_t id, std::uint16_t w, std::uint16_t h, std::uint8_t bg, std::uint16_t font, std::uint8_t options,
 	                               std::uint16_t variable, std::uint8_t justification, const std::string &value)
 	{
@@ -331,7 +359,7 @@ namespace vtkit
 	}
 
 	void PoolWriter::output_number(std::uint16_t id, std::uint16_t w, std::uint16_t h, std::uint8_t bg, std::uint16_t font, std::uint8_t options,
-	                               std::uint16_t variable, float scale, std::uint8_t decimals, std::uint8_t justification)
+	                               std::uint16_t variable, float scale, std::uint8_t decimals, std::uint8_t justification, std::uint32_t value)
 	{
 		w = scale_x(w);
 		h = scale_y(h);
@@ -343,7 +371,7 @@ namespace vtkit
 		u16(font);
 		u8(options);
 		u16(variable);
-		u32(0); // value (unused when a variable is referenced)
+		u32(value); // unused when a variable is referenced
 		u32(0); // offset
 		f32(scale);
 		u8(decimals);
@@ -353,7 +381,8 @@ namespace vtkit
 	}
 
 	void PoolWriter::input_number(std::uint16_t id, std::uint16_t w, std::uint16_t h, std::uint8_t bg, std::uint16_t font, std::uint16_t variable,
-	                              std::uint32_t minValue, std::uint32_t maxValue, float scale, std::uint8_t decimals, std::uint8_t justification)
+	                              std::uint32_t minValue, std::uint32_t maxValue, float scale, std::uint8_t decimals, std::uint8_t justification,
+	                              std::uint32_t value)
 	{
 		w = scale_x(w);
 		h = scale_y(h);
@@ -365,7 +394,7 @@ namespace vtkit
 		u16(font);
 		u8(0); // options
 		u16(variable);
-		u32(0); // value (unused when a variable is referenced)
+		u32(value); // unused when a variable is referenced
 		u32(minValue);
 		u32(maxValue);
 		u32(0); // offset

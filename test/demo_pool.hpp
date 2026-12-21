@@ -36,6 +36,8 @@ namespace demo
 		Status = 910,
 		InSetting = 960,
 		InChoice = 961,
+		Toggle = 970,
+		StatePointer = 971,
 		Bar = 1000,
 		Rate = 1001
 	};
@@ -89,13 +91,19 @@ namespace demo
 		const std::uint16_t itemB = nextLabel++;
 		w.output_string(itemB, 180, 30, 1, FontInput, 0, kNullId, justify::Right | justify::Middle, "ON ");
 		w.input_list(InChoice, 180, 30, Choice, { itemA, itemB });
+		const std::uint16_t stateOff = label("STOPPED", 160, 30, FontInput, justify::Left | justify::Middle, text::Transparent);
+		label("RUNNING", 160, 30, FontInput, justify::Left | justify::Middle, text::Transparent);
+		w.object_pointer(StatePointer, stateOff); // the firmware points it at either label
+		w.button(Toggle, 180, 40, 8, 1, 4, 0, { { StatePointer, 10, 5 } });
 		w.data_mask(MaskForm, 0, KeysForm,
 		            { { HeaderRect, 0, 0 },
 		              { label("SETTINGS", 300, 40, FontTitle, justify::Left | justify::Middle, text::Transparent), 8, 0 },
 		              { label("Setting", 276, 30, FontText, justify::Left | justify::Middle, text::Transparent), 8, 60 },
 		              { InSetting, 290, 60 },
 		              { label("Choice", 276, 30, FontText, justify::Left | justify::Middle, text::Transparent), 8, 100 },
-		              { InChoice, 290, 100 } });
+		              { InChoice, 290, 100 },
+		              { label("Machine", 276, 30, FontText, justify::Left | justify::Middle, text::Transparent), 8, 150 },
+		              { Toggle, 290, 145 } });
 		w.alarm_mask(AlarmMask, 12, KeysAlarm, 1, 3,
 		             { { label("ALARM", 460, 60, FontTitle, justify::Center | justify::Middle, text::Transparent), 10, 40 } });
 		return w.ok() ? w.take() : std::vector<std::uint8_t>{};
